@@ -128,7 +128,16 @@ function DeviceRow({ label, value }: { label: string; value: string }) {
 }
 
 export default function App() {
-  const platform = Platform.OS === "ios" ? "ios" : "android";
+  const platform =
+    Platform.OS === "ios"
+      ? "ios"
+      : Platform.OS === "android"
+        ? "android"
+        : null;
+  console.log("Plataforma detectada:", Platform.OS);
+  console.log("Sistema operativo:", Device.osName);
+  console.log("Modelo del dispositivo:", Device.modelName);
+  console.log("Memoria RAM:", Device.totalMemory);
   const [gameName, setGameName] = useState("");
   const [minimumOs, setMinimumOs] = useState("");
   const [recommendedRam, setRecommendedRam] = useState("");
@@ -136,6 +145,14 @@ export default function App() {
   const [processorRequirement, setProcessorRequirement] = useState("");
   const [graphicsRequirement, setGraphicsRequirement] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
+  // Estados independientes para solicitar videojuegos
+  const [requestGameName, setRequestGameName] = useState("");
+  const [requestMinimumOs, setRequestMinimumOs] = useState("");
+  const [requestRecommendedRam, setRequestRecommendedRam] = useState("");
+  const [requestMinimumOpenGles, setRequestMinimumOpenGles] = useState("");
+  const [requestProcessorRequirement, setRequestProcessorRequirement] = useState("");
+  const [requestGraphicsRequirement, setRequestGraphicsRequirement] = useState("");
+  const [requestSourceUrl, setRequestSourceUrl] = useState("");
   const [device, setDevice] = useState(initialDevice);
   const [errorMessage, setErrorMessage] = useState("");
   const [analysis, setAnalysis] = useState<{
@@ -285,13 +302,23 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
+    if (!platform) {
+      setCatalogLoading(false);
+      setCatalogMessage(
+        "El analizador está diseñado para dispositivos móviles. Abre la aplicación desde un teléfono Android o iOS."
+      );
+      return;
+    }
+
     if (!supabase) {
+      setCatalogLoading(false);
       return;
     }
 
     let active = true;
     setCatalogLoading(true);
     setCatalogMessage("");
+
     void (async () => {
       try {
         const { data, error } = await supabase
@@ -409,53 +436,56 @@ export default function App() {
     const versionPattern = /^\d+(?:\.\d+)*$/;
 
     if (!gameName.trim()) {
-      setErrorMessage("Escribe el nombre del juego.");
+      setErrorMessage("Selecciona un videojuego del catálogo.");
       setAnalysis(null);
       return;
     }
+
     if (minimumOs.trim() && !versionPattern.test(minimumOs.trim())) {
       setErrorMessage("El formato del sistema debe ser numérico, por ejemplo 10.0.");
       setAnalysis(null);
       return;
     }
+
     if (ram && (!Number.isFinite(parsedRam) || (parsedRam ?? 0) <= 0)) {
       setErrorMessage("La RAM debe ser un número mayor que cero.");
       setAnalysis(null);
       return;
     }
-    if (minimumOpenGles.trim() && !versionPattern.test(minimumOpenGles.trim())) {
+
+    if (
+      minimumOpenGles.trim() &&
+      !versionPattern.test(minimumOpenGles.trim())
+    ) {
       setErrorMessage("El formato de OpenGL ES debe ser numérico, por ejemplo 3.2.");
       setAnalysis(null);
       return;
     }
-    if (
-      !minimumOs.trim() &&
-      !ram &&
-      !minimumOpenGles.trim() &&
-      !processorRequirement.trim() &&
-      !graphicsRequirement.trim()
-    ) {
-      setErrorMessage("Ingresa al menos un requisito del juego para comparar.");
+
+    const requirements = {
+      gameName: gameName.trim(),
+      minimumOsVersion: minimumOs.trim() || undefined,
+      recommendedRamGb: parsedRam,
+      minimumOpenGlesVersion: minimumOpenGles.trim() || undefined,
+      processorRequirement: processorRequirement.trim() || undefined,
+      graphicsRequirement: graphicsRequirement.trim() || undefined,
+      sourceUrl: sourceUrl.trim() || undefined,
+    };
+
+    const comparisons = compareRequirements(requirements, device);
+
+    if (comparisons.length === 0) {
+      setErrorMessage("Este videojuego todavía no tiene requisitos registrados.");
       setAnalysis(null);
       return;
     }
 
     setErrorMessage("");
+
     setAnalysis({
-      gameName: gameName.trim(),
-      sourceUrl: sourceUrl.trim(),
-      comparisons: compareRequirements(
-        {
-          gameName: gameName.trim(),
-          minimumOsVersion: minimumOs.trim() || undefined,
-          recommendedRamGb: parsedRam,
-          minimumOpenGlesVersion: minimumOpenGles.trim() || undefined,
-          processorRequirement: processorRequirement.trim() || undefined,
-          graphicsRequirement: graphicsRequirement.trim() || undefined,
-          sourceUrl: sourceUrl.trim() || undefined,
-        },
-        device,
-      ),
+      gameName: requirements.gameName,
+      sourceUrl: requirements.sourceUrl ?? "",
+      comparisons,
     });
   }
 
@@ -731,17 +761,36 @@ export default function App() {
   }
 
   function selectCatalogGame(game: GameRecord) {
+    const requirements = {
+      gameName: game.game_name,
+      minimumOsVersion: game.minimum_os_version ?? undefined,
+      recommendedRamGb: game.recommended_ram_gb ?? undefined,
+      minimumOpenGlesVersion: game.minimum_opengles_version ?? undefined,
+      processorRequirement: game.processor_requirement ?? undefined,
+      graphicsRequirement: game.graphics_requirement ?? undefined,
+      sourceUrl: game.source_url ?? undefined,
+    };
+
     setGameName(game.game_name);
     setMinimumOs(game.minimum_os_version ?? "");
     setRecommendedRam(
-      game.recommended_ram_gb != null ? String(game.recommended_ram_gb) : "",
+      game.recommended_ram_gb != null
+        ? String(game.recommended_ram_gb)
+        : "",
     );
     setMinimumOpenGles(game.minimum_opengles_version ?? "");
     setProcessorRequirement(game.processor_requirement ?? "");
     setGraphicsRequirement(game.graphics_requirement ?? "");
     setSourceUrl(game.source_url ?? "");
+
     setErrorMessage("");
     setRequestMessage("");
+
+    setAnalysis({
+      gameName: game.game_name,
+      sourceUrl: game.source_url ?? "",
+      comparisons: compareRequirements(requirements, device),
+    });
   }
 
   async function submitGameRequest() {
@@ -750,13 +799,20 @@ export default function App() {
       return;
     }
 
-    const normalizedRam = recommendedRam.trim().replace(",", ".");
+    if (!platform) {
+      setRequestMessage("No se pueden enviar solicitudes desde esta plataforma.");
+      return;
+    }
+
+    const normalizedRam = requestRecommendedRam.trim().replace(",", ".");
     const parsedRam = normalizedRam ? Number(normalizedRam) : null;
     const versionPattern = /^\d+(?:\.\d+)*$/;
-    if (!gameName.trim()) {
+
+    if (!requestGameName.trim()) {
       setRequestMessage("Escribe el nombre del juego antes de enviar la solicitud.");
       return;
     }
+
     if (
       normalizedRam &&
       (!Number.isFinite(parsedRam) || (parsedRam ?? 0) <= 0)
@@ -764,19 +820,23 @@ export default function App() {
       setRequestMessage("La RAM debe ser un número mayor que cero.");
       return;
     }
+
     if (
-      (minimumOs.trim() && !versionPattern.test(minimumOs.trim())) ||
-      (minimumOpenGles.trim() && !versionPattern.test(minimumOpenGles.trim()))
+      (requestMinimumOs.trim() &&
+        !versionPattern.test(requestMinimumOs.trim())) ||
+      (requestMinimumOpenGles.trim() &&
+        !versionPattern.test(requestMinimumOpenGles.trim()))
     ) {
       setRequestMessage("Revisa el formato numérico de las versiones.");
       return;
     }
+
     if (
-      !minimumOs.trim() &&
+      !requestMinimumOs.trim() &&
       !normalizedRam &&
-      !minimumOpenGles.trim() &&
-      !processorRequirement.trim() &&
-      !graphicsRequirement.trim()
+      !requestMinimumOpenGles.trim() &&
+      !requestProcessorRequirement.trim() &&
+      !requestGraphicsRequirement.trim()
     ) {
       setRequestMessage("Incluye al menos un requisito para enviar la solicitud.");
       return;
@@ -784,23 +844,35 @@ export default function App() {
 
     setRequestLoading(true);
     setRequestMessage("");
+
     try {
       const { error } = await supabase.from("game_requests").insert({
         user_id: session.user.id,
-        game_name: gameName.trim(),
+        game_name: requestGameName.trim(),
         platform,
-        minimum_os_version: minimumOs.trim() || null,
+        minimum_os_version: requestMinimumOs.trim() || null,
         recommended_ram_gb: parsedRam,
-        minimum_opengles_version: minimumOpenGles.trim() || null,
-        processor_requirement: processorRequirement.trim() || null,
-        graphics_requirement: graphicsRequirement.trim() || null,
-        source_url: sourceUrl.trim() || null,
+        minimum_opengles_version: requestMinimumOpenGles.trim() || null,
+        processor_requirement: requestProcessorRequirement.trim() || null,
+        graphics_requirement: requestGraphicsRequirement.trim() || null,
+        source_url: requestSourceUrl.trim() || null,
       });
-      setRequestMessage(
-        error
-          ? `No se pudo enviar la solicitud: ${error.message}`
-          : "Solicitud enviada. Un administrador revisará los requisitos.",
-      );
+
+      if (error) {
+        setRequestMessage(`No se pudo enviar la solicitud: ${error.message}`);
+      } else {
+        setRequestMessage(
+          "Solicitud enviada. Un administrador revisará los requisitos.",
+        );
+
+        setRequestGameName("");
+        setRequestMinimumOs("");
+        setRequestRecommendedRam("");
+        setRequestMinimumOpenGles("");
+        setRequestProcessorRequirement("");
+        setRequestGraphicsRequirement("");
+        setRequestSourceUrl("");
+      }
     } catch (error: unknown) {
       setRequestMessage(
         `No se pudo enviar la solicitud: ${
@@ -956,10 +1028,22 @@ export default function App() {
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Catálogo de juegos</Text>
           <Text style={styles.helper}>
-            Consulta requisitos revisados para {platform === "ios" ? "iOS" : "Android"}.
+            Consulta requisitos revisados para{" "}
+            {platform === "ios"
+              ? "iOS"
+              : platform === "android"
+                ? "Android"
+                : "este dispositivo"}
+            .
             Selecciona un juego para cargar sus datos en el análisis.
           </Text>
-          {!supabaseConfigured ? (
+          {!platform ? (
+            <Text style={styles.helper}>
+              El analizador está diseñado para dispositivos móviles.
+              Abre la aplicación desde un teléfono Android o iOS
+              para consultar los juegos disponibles.
+            </Text>
+          ) : !supabaseConfigured ? (
             <Text style={styles.helper}>
               El catálogo en línea estará disponible después de configurar Supabase.
             </Text>
@@ -1246,87 +1330,107 @@ export default function App() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Requisitos recomendados</Text>
+          <Text style={styles.sectionTitle}>Analizador de equipo</Text>
+
           <Text style={styles.helper}>
-            Transcribe los datos publicados por la tienda o el sitio oficial.
+            Selecciona un videojuego del catálogo para comparar automáticamente
+            sus requisitos con las características de tu dispositivo.
           </Text>
-          <RequirementField
-            label="Nombre del juego"
-            value={gameName}
-            onChangeText={setGameName}
-          />
-          <RequirementField
-            label={`Versión mínima de ${device.osName} (p. ej. 10.0)`}
-            value={minimumOs}
-            onChangeText={setMinimumOs}
-          />
-          <RequirementField
-            label="RAM recomendada en GB (p. ej. 6)"
-            value={recommendedRam}
-            onChangeText={setRecommendedRam}
-            keyboardType="decimal-pad"
-          />
-          <RequirementField
-            label="OpenGL ES mínimo (opcional, p. ej. 3.2)"
-            value={minimumOpenGles}
-            onChangeText={setMinimumOpenGles}
-          />
-          <RequirementField
-            label="Procesador recomendado (opcional)"
-            value={processorRequirement}
-            onChangeText={setProcessorRequirement}
-          />
-          <RequirementField
-            label="Gráficos recomendados (opcional)"
-            value={graphicsRequirement}
-            onChangeText={setGraphicsRequirement}
-          />
-          <RequirementField
-            label="Enlace de la fuente oficial (opcional)"
-            value={sourceUrl}
-            onChangeText={setSourceUrl}
-            keyboardType="url"
-          />
-          <Pressable
-            accessibilityRole="button"
-            onPress={analyze}
-            style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
-          >
-            <Text style={styles.buttonText}>Analizar equipo</Text>
-          </Pressable>
-          {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
-          {session && !isAdmin ? (
+
+          {!analysis ? (
+            <Text style={styles.helper}>
+              Todavía no has seleccionado ningún videojuego.
+            </Text>
+          ) : (
             <>
-              <Pressable
-                accessibilityRole="button"
-                disabled={requestLoading}
-                onPress={submitGameRequest}
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  pressed && styles.secondaryButtonPressed,
-                ]}
-              >
-                <Text style={styles.secondaryButtonText}>
-                  {requestLoading ? "Enviando..." : "Solicitar revisión del juego"}
-                </Text>
-              </Pressable>
-              {requestMessage ? (
-                <Text
-                  style={
-                    requestMessage.startsWith("No se pudo") ||
-                    requestMessage.startsWith("Escribe") ||
-                    requestMessage.startsWith("Revisa") ||
-                    requestMessage.startsWith("Incluye")
-                      ? styles.error
-                      : styles.helper
-                  }
-                >
-                  {requestMessage}
-                </Text>
-              ) : null}
+              <Text style={styles.selectedGame}>
+                Juego seleccionado: {analysis.gameName}
+              </Text>
+
+              <Text style={styles.helper}>
+                El análisis se realizó utilizando los componentes detectados
+                de tu dispositivo.
+              </Text>
             </>
+          )}
+
+          {errorMessage ? (
+            <Text style={styles.error}>{errorMessage}</Text>
           ) : null}
         </View>
+
+        {session && !isAdmin && platform ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Solicitar un videojuego</Text>
+
+            <Text style={styles.helper}>
+              ¿No encuentras tu videojuego en el catálogo? Puedes solicitar que
+              sea agregado.
+            </Text>
+
+            <RequirementField
+              label="Nombre del juego"
+              value={requestGameName}
+              onChangeText={setRequestGameName}
+            />
+
+            <RequirementField
+              label={`Versión mínima de ${device.osName}`}
+              value={requestMinimumOs}
+              onChangeText={setRequestMinimumOs}
+            />
+
+            <RequirementField
+              label="RAM recomendada en GB"
+              value={requestRecommendedRam}
+              onChangeText={setRequestRecommendedRam}
+              keyboardType="decimal-pad"
+            />
+
+            <RequirementField
+              label="OpenGL ES mínimo (opcional)"
+              value={requestMinimumOpenGles}
+              onChangeText={setRequestMinimumOpenGles}
+            />
+
+            <RequirementField
+              label="Procesador recomendado (opcional)"
+              value={requestProcessorRequirement}
+              onChangeText={setRequestProcessorRequirement}
+            />
+
+            <RequirementField
+              label="Gráficos recomendados (opcional)"
+              value={requestGraphicsRequirement}
+              onChangeText={setRequestGraphicsRequirement}
+            />
+
+            <RequirementField
+              label="Enlace de la fuente oficial (opcional)"
+              value={requestSourceUrl}
+              onChangeText={setRequestSourceUrl}
+              keyboardType="url"
+            />
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={requestLoading}
+              onPress={submitGameRequest}
+              style={({ pressed }) => [
+                styles.secondaryButton,
+                pressed && styles.secondaryButtonPressed,
+              ]}
+            >
+              <Text style={styles.secondaryButtonText}>
+                {requestLoading ? "Enviando..." : "Enviar solicitud"}
+              </Text>
+            </Pressable>
+
+            {requestMessage ? (
+              <Text style={styles.helper}>{requestMessage}</Text>
+            ) : null}
+          </View>
+        ) : null}
 
         {analysis ? (
           <View style={styles.resultCard}>
@@ -1429,6 +1533,13 @@ const styles = StyleSheet.create({
     color: "#15233b",
     fontSize: 19,
     fontWeight: "700",
+  },
+  selectedGame: {
+    fontSize: 16,
+    fontWeight: "bold",
+    marginTop: 12,
+    marginBottom: 8,
+    color: "#2563eb",
   },
   helper: {
     color: "#64748b",
