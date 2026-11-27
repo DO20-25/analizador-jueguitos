@@ -26,13 +26,23 @@ import type { GameRecord, GameRequest } from "./src/database.types";
 import { supabase, supabaseConfigured } from "./src/supabase";
 
 const initialDevice: DeviceCapabilities = {
-  osName: Platform.OS === "ios" ? "iOS" : "Android",
+  osName:
+    Device.osName ??
+    (Platform.OS === "ios"
+      ? "iOS"
+      : Platform.OS === "android"
+        ? "Android"
+        : "No disponible"),
   osVersion: Device.osVersion ?? "No disponible",
-  platformApiLevel: Device.platformApiLevel,
-  totalRamGb: Device.totalMemory ? Device.totalMemory / 1024 ** 3 : null,
+  platformApiLevel:
+    Platform.OS === "android" ? Device.platformApiLevel : null,
+  totalRamGb:
+    Device.totalMemory != null
+      ? Device.totalMemory / 1024 ** 3
+      : null,
   graphicsName: null,
   modelName: Device.modelName ?? "No disponible",
-  processorName: "No disponible en Expo Go",
+  processorName: "No disponible mediante Expo Go",
   supportedAbis: Device.supportedCpuArchitectures ?? [],
 };
 
@@ -838,15 +848,32 @@ export default function App() {
     getParameter: (parameter: number) => unknown;
     endFrameEXP: () => void;
   }) {
-    const version = String(gl.getParameter(gl.VERSION));
-    const openGlesVersion = version.match(/OpenGL ES\s+([\d.]+)/i)?.[1] ?? null;
-    const graphicsName = String(gl.getParameter(gl.RENDERER));
-    setDevice((current) => ({
-      ...current,
-      openGlesVersion,
-      graphicsName: graphicsName || null,
-    }));
-    gl.endFrameEXP();
+    try {
+      const versionValue = gl.getParameter(gl.VERSION);
+      const rendererValue = gl.getParameter(gl.RENDERER);
+
+      const version = typeof versionValue === "string" ? versionValue : "";
+
+      const openGlesVersion =
+        version.match(/OpenGL ES(?:-[A-Z]+)?\s+([\d.]+)/i)?.[1] ?? null;
+
+      const graphicsName =
+        typeof rendererValue === "string" &&
+        rendererValue.trim() &&
+        rendererValue.toLowerCase() !== "null"
+          ? rendererValue.trim()
+          : null;
+
+      setDevice((current) => ({
+        ...current,
+        openGlesVersion,
+        graphicsName,
+      }));
+    } catch (error) {
+      console.warn("No se pudo detectar la información gráfica:", error);
+    } finally {
+      gl.endFrameEXP();
+    }
   }
 
   const ramComparison = comparisons.find((item) => item.name === "Memoria RAM");
