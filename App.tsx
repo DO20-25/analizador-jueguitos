@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
 import * as Linking from "expo-linking";
@@ -183,6 +184,7 @@ export default function App() {
   const [catalogMessage, setCatalogMessage] = useState("");
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogRefresh, setCatalogRefresh] = useState(0);
+  const [webPlatform, setWebPlatform] = useState<"android" | "ios">("android");
   const [isAdmin, setIsAdmin] = useState(false);
   const [requests, setRequests] = useState<GameRequest[]>([]);
   const [adminMessage, setAdminMessage] = useState("");
@@ -302,18 +304,14 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
-    if (!platform) {
-      setCatalogLoading(false);
-      setCatalogMessage(
-        "El analizador está diseñado para dispositivos móviles. Abre la aplicación desde un teléfono Android o iOS."
-      );
-      return;
-    }
-
     if (!supabase) {
       setCatalogLoading(false);
       return;
     }
+
+    // En móviles usamos la plataforma detectada.
+    // En navegadores usamos la plataforma seleccionada.
+    const selectedPlatform = platform ?? webPlatform;
 
     let active = true;
     setCatalogLoading(true);
@@ -324,7 +322,7 @@ export default function App() {
         const { data, error } = await supabase
           .from("game_catalog")
           .select("*")
-          .eq("platform", platform)
+          .eq("platform", selectedPlatform)
           .order("game_name")
           .limit(50);
         if (!active) {
@@ -354,7 +352,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [platform, catalogRefresh]);
+  }, [platform, webPlatform, catalogRefresh]);
 
   useEffect(() => {
     if (!supabase || !session) {
@@ -1037,13 +1035,31 @@ export default function App() {
             .
             Selecciona un juego para cargar sus datos en el análisis.
           </Text>
-          {!platform ? (
-            <Text style={styles.helper}>
-              El analizador está diseñado para dispositivos móviles.
-              Abre la aplicación desde un teléfono Android o iOS
-              para consultar los juegos disponibles.
-            </Text>
-          ) : !supabaseConfigured ? (
+          {!platform && (
+            <View style={styles.field}>
+              <Text style={styles.helper}>
+                Selecciona la plataforma para consultar los juegos:
+              </Text>
+
+              <View style={styles.buttonRow}>
+                <TouchableOpacity
+                  style={styles.button}
+                  onPress={() => setWebPlatform("android")}
+                >
+                  <Text style={styles.buttonText}>Android</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.button}
+                  onPress={() => setWebPlatform("ios")}
+                >
+                  <Text style={styles.buttonText}>iOS</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
+          {!supabaseConfigured ? (
             <Text style={styles.helper}>
               El catálogo en línea estará disponible después de configurar Supabase.
             </Text>
@@ -1545,6 +1561,10 @@ const styles = StyleSheet.create({
     color: "#64748b",
     fontSize: 13,
     lineHeight: 19,
+  },
+  buttonRow: {
+    flexDirection: "row",
+    gap: 10,
   },
   field: {
     gap: 5,
