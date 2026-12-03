@@ -26,6 +26,13 @@ import {
 import type { GameRecord, GameRequest } from "./src/database.types";
 import { supabase, supabaseConfigured } from "./src/supabase";
 
+const browserDeviceMemory =
+  Platform.OS === "web" &&
+  typeof navigator !== "undefined" &&
+  "deviceMemory" in navigator
+    ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? null
+    : null;
+
 const initialDevice: DeviceCapabilities = {
   osName:
     Device.osName ??
@@ -40,7 +47,7 @@ const initialDevice: DeviceCapabilities = {
   totalRamGb:
     Device.totalMemory != null
       ? Device.totalMemory / 1024 ** 3
-      : null,
+       : browserDeviceMemory,
   graphicsName: null,
   modelName: Device.modelName ?? "No disponible",
   processorName: "No disponible mediante Expo Go",
@@ -797,10 +804,7 @@ export default function App() {
       return;
     }
 
-    if (!platform) {
-      setRequestMessage("No se pueden enviar solicitudes desde esta plataforma.");
-      return;
-    }
+    const selectedPlatform = platform ?? webPlatform;
 
     const normalizedRam = requestRecommendedRam.trim().replace(",", ".");
     const parsedRam = normalizedRam ? Number(normalizedRam) : null;
@@ -847,7 +851,7 @@ export default function App() {
       const { error } = await supabase.from("game_requests").insert({
         user_id: session.user.id,
         game_name: requestGameName.trim(),
-        platform,
+        platform: selectedPlatform,
         minimum_os_version: requestMinimumOs.trim() || null,
         recommended_ram_gb: parsedRam,
         minimum_opengles_version: requestMinimumOpenGles.trim() || null,
@@ -922,10 +926,20 @@ export default function App() {
       const versionValue = gl.getParameter(gl.VERSION);
       const rendererValue = gl.getParameter(gl.RENDERER);
 
-      const version = typeof versionValue === "string" ? versionValue : "";
+      const version =
+        typeof versionValue === "string" ? versionValue : "";
 
+      // Detectar OpenGL ES en Android e iOS.
       const openGlesVersion =
-        version.match(/OpenGL ES(?:-[A-Z]+)?\s+([\d.]+)/i)?.[1] ?? null;
+        Platform.OS !== "web"
+          ? version.match(/OpenGL ES(?:-[A-Z]+)?\s+([\d.]+)/i)?.[1] ?? null
+          : null;
+
+      // Detectar WebGL en navegadores.
+      const webGlVersion =
+        Platform.OS === "web"
+          ? version.match(/WebGL\s+([\d.]+)/i)?.[1] ?? null
+          : null;
 
       const graphicsName =
         typeof rendererValue === "string" &&
@@ -937,6 +951,7 @@ export default function App() {
       setDevice((current) => ({
         ...current,
         openGlesVersion,
+        webGlVersion,
         graphicsName,
       }));
     } catch (error) {
@@ -1375,7 +1390,7 @@ export default function App() {
           ) : null}
         </View>
 
-        {session && !isAdmin && platform ? (
+        {session && !isAdmin ? (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Solicitar un videojuego</Text>
 
@@ -1480,11 +1495,21 @@ export default function App() {
           {device.platformApiLevel != null ? (
             <DeviceRow label="API" value={String(device.platformApiLevel)} />
           ) : null}
-          <DeviceRow label="RAM total" value={detectedRam} />
           <DeviceRow
-            label="OpenGL ES"
-            value={device.openGlesVersion ?? "Consultando..."}
-          />
+          label={Platform.OS === "web" ? "RAM estimada" : "RAM total"}
+          value={detectedRam}
+/>
+          {Platform.OS === "web" ? (
+            <DeviceRow
+              label="WebGL"
+              value={device.webGlVersion ?? "No disponible"}
+            />
+          ) : (
+            <DeviceRow
+              label="OpenGL ES"
+              value={device.openGlesVersion ?? "Consultando..."}
+            />
+          )}
           <DeviceRow label="Modelo" value={device.modelName} />
           <DeviceRow label="Procesador" value={device.processorName} />
           <DeviceRow label="GPU" value={device.graphicsName ?? "Consultando..."} />

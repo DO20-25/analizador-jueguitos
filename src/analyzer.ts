@@ -16,6 +16,7 @@ export interface DeviceCapabilities {
   platformApiLevel?: number | null;
   totalRamGb?: number | null;
   openGlesVersion?: string | null;
+  webGlVersion?: string | null;
   graphicsName?: string | null;
   modelName: string;
   processorName: string;
