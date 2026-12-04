@@ -33,6 +33,51 @@ const browserDeviceMemory =
     ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? null
     : null;
 
+async function getWindowsVersion(): Promise<string | null> {
+  if (
+    Platform.OS !== "web" ||
+    typeof navigator === "undefined"
+  ) {
+    return null;
+  }
+
+  const userAgentData = (
+    navigator as Navigator & {
+      userAgentData?: {
+        getHighEntropyValues: (
+          hints: string[]
+        ) => Promise<{ platformVersion?: string }>;
+      };
+    }
+  ).userAgentData;
+
+  if (!userAgentData) {
+    return null;
+  }
+
+  try {
+    const information = await userAgentData.getHighEntropyValues([
+      "platformVersion",
+    ]);
+
+    const version = information.platformVersion;
+
+    if (!version) {
+      return null;
+    }
+
+    const majorVersion = Number(version.split(".")[0]);
+
+    if (!Number.isFinite(majorVersion)) {
+      return null;
+    }
+
+    return majorVersion >= 13 ? "11" : "10";
+  } catch {
+    return null;
+  }
+}
+
 const initialDevice: DeviceCapabilities = {
   osName:
     Device.osName ??
@@ -162,6 +207,21 @@ export default function App() {
   const [requestGraphicsRequirement, setRequestGraphicsRequirement] = useState("");
   const [requestSourceUrl, setRequestSourceUrl] = useState("");
   const [device, setDevice] = useState(initialDevice);
+  useEffect(() => {
+  async function updateWindowsVersion() {
+    const windowsVersion = await getWindowsVersion();
+
+    if (windowsVersion) {
+      setDevice((current) => ({
+        ...current,
+        osName: "Windows",
+        osVersion: windowsVersion,
+      }));
+    }
+  }
+
+  updateWindowsVersion();
+}, []);
   const [errorMessage, setErrorMessage] = useState("");
   const [analysis, setAnalysis] = useState<{
     gameName: string;
