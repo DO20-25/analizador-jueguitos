@@ -140,3 +140,80 @@ export function compareRequirements(
 export function formatRam(gigabytes: number): string {
   return `${gigabytes.toFixed(1)} GB`;
 }
+
+export type VerdictLevel = "yes" | "maybe" | "no" | "unknown";
+
+export interface Verdict {
+  level: VerdictLevel;
+  title: string;
+  message: string;
+  passed: number;
+  failed: number;
+  unverified: number;
+}
+
+const SOFT_ROWS = new Set(["Procesador", "Gráficos"]);
+
+/**
+ * Resume las comparaciones en un veredicto simple.
+ * - Sistema y OpenGL ES son requisitos mínimos: si fallan, el juego no es compatible.
+ * - La RAM es "recomendada": si no se alcanza, el juego podría correr con limitaciones.
+ * - Procesador y gráficos no se pueden verificar por nombre, así que nunca bajan el veredicto.
+ */
+export function getVerdict(comparisons: RequirementComparison[]): Verdict {
+  const key = comparisons.filter((item) => !SOFT_ROWS.has(item.name));
+  const passed = key.filter((item) => item.status === "meets").length;
+  const failedRows = key.filter((item) => item.status === "does-not-meet");
+  const unverified = key.filter((item) => item.status === "unknown").length;
+  const hardFailures = failedRows.filter((item) => item.name !== "Memoria RAM");
+  const ramFailed = failedRows.some((item) => item.name === "Memoria RAM");
+
+  const base = { passed, failed: failedRows.length, unverified };
+
+  if (hardFailures.length > 0) {
+    const names = hardFailures.map((item) => item.name).join(" y ");
+    return {
+      ...base,
+      level: "no",
+      title: "Tu equipo no es compatible",
+      message: `No cumple el mínimo en: ${names}.`,
+    };
+  }
+
+  if (ramFailed) {
+    return {
+      ...base,
+      level: "maybe",
+      title: "Podría correr con limitaciones",
+      message:
+        "Tu memoria RAM está por debajo de la recomendada. Puede funcionar con ajustes gráficos bajos o tener tirones.",
+    };
+  }
+
+  if (passed === 0) {
+    return {
+      ...base,
+      level: "unknown",
+      title: "No hay datos suficientes",
+      message:
+        "No pudimos comparar ningún requisito con tu equipo. Prueba desde la app o con otro navegador.",
+    };
+  }
+
+  if (unverified > 0) {
+    return {
+      ...base,
+      level: "maybe",
+      title: "Probablemente sí",
+      message:
+        "Lo que pudimos medir cumple, pero faltan datos de tu equipo para confirmarlo del todo.",
+    };
+  }
+
+  return {
+    ...base,
+    level: "yes",
+    title: "Tu equipo puede correrlo",
+    message: "Cumples todos los requisitos que pudimos verificar.",
+  };
+}

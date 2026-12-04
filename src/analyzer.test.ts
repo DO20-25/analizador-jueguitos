@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   compareRequirements,
   compareVersions,
+  getVerdict,
   type DeviceCapabilities,
   type GameRequirements,
 } from "./analyzer.ts";
@@ -56,4 +57,45 @@ test("does not guess processor compatibility from its name", () => {
   );
 
   assert.equal(comparisons[0]?.status, "unknown");
+});
+
+const baseRow = { recommended: "x", device: "y" };
+
+test("verdict: all key requirements met gives yes", () => {
+  const v = getVerdict([
+    { ...baseRow, name: "Android", status: "meets" },
+    { ...baseRow, name: "Memoria RAM", status: "meets" },
+    { ...baseRow, name: "Procesador", status: "unknown" },
+  ]);
+  assert.equal(v.level, "yes");
+});
+
+test("verdict: OS or OpenGL failure gives no", () => {
+  const v = getVerdict([
+    { ...baseRow, name: "Android", status: "does-not-meet" },
+    { ...baseRow, name: "Memoria RAM", status: "meets" },
+  ]);
+  assert.equal(v.level, "no");
+});
+
+test("verdict: only RAM below recommended gives maybe", () => {
+  const v = getVerdict([
+    { ...baseRow, name: "Android", status: "meets" },
+    { ...baseRow, name: "Memoria RAM", status: "does-not-meet" },
+  ]);
+  assert.equal(v.level, "maybe");
+});
+
+test("verdict: processor and GPU never lower the verdict", () => {
+  const v = getVerdict([
+    { ...baseRow, name: "Android", status: "meets" },
+    { ...baseRow, name: "Procesador", status: "unknown" },
+    { ...baseRow, name: "Gráficos", status: "unknown" },
+  ]);
+  assert.equal(v.level, "yes");
+});
+
+test("verdict: nothing comparable gives unknown", () => {
+  const v = getVerdict([{ ...baseRow, name: "Memoria RAM", status: "unknown" }]);
+  assert.equal(v.level, "unknown");
 });

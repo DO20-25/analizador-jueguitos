@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import QRCode from "react-native-qrcode-svg";
 import {
   Platform,
   Pressable,
+  Share,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
+  type ScrollViewInstance,
 } from "react-native";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
@@ -19,9 +21,12 @@ import type { Session } from "@supabase/supabase-js";
 
 import {
   compareRequirements,
+  getVerdict,
   type DeviceCapabilities,
   type RequirementComparison,
   type RequirementStatus,
+  type Verdict,
+  type VerdictLevel,
 } from "./src/analyzer";
 import type { GameRecord, GameRequest } from "./src/database.types";
 import { supabase, supabaseConfigured } from "./src/supabase";
@@ -180,6 +185,159 @@ function DeviceRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+// URL pública de la app. En la web usa el dominio desde el que se abrió la página
+// (así el QR siempre apunta al sitio real). En la app nativa usa EXPO_PUBLIC_SITE_URL.
+const SITE_URL: string =
+  Platform.OS === "web" &&
+  typeof window !== "undefined" &&
+  window.location?.origin
+    ? window.location.origin
+    : process.env.EXPO_PUBLIC_SITE_URL?.trim() ?? "";
+
+const VERDICT_THEME: Record<
+  VerdictLevel,
+  { background: string; accent: string; icon: string }
+> = {
+  yes: { background: "#e7f7ee", accent: "#168447", icon: "✓" },
+  maybe: { background: "#fff4dc", accent: "#c27a00", icon: "!" },
+  no: { background: "#fdeaea", accent: "#c83232", icon: "✗" },
+  unknown: { background: "#eef1f6", accent: "#64748b", icon: "?" },
+};
+
+function VerdictCard({
+  gameName,
+  verdict,
+}: {
+  gameName: string;
+  verdict: Verdict;
+}) {
+  const theme = VERDICT_THEME[verdict.level];
+  return (
+    <View
+      accessibilityRole="summary"
+      style={[
+        styles.verdictCard,
+        { backgroundColor: theme.background, borderColor: theme.accent },
+      ]}
+    >
+      <Text style={styles.verdictGame}>{gameName}</Text>
+      <View style={[styles.verdictBadge, { backgroundColor: theme.accent }]}>
+        <Text style={styles.verdictIcon}>{theme.icon}</Text>
+      </View>
+      <Text style={[styles.verdictTitle, { color: theme.accent }]}>
+        {verdict.title}
+      </Text>
+      <Text style={styles.verdictMessage}>{verdict.message}</Text>
+      <View style={styles.verdictStats}>
+        <View style={styles.verdictStat}>
+          <Text style={[styles.verdictStatNumber, { color: "#168447" }]}>
+            {verdict.passed}
+          </Text>
+          <Text style={styles.verdictStatLabel}>Cumplen</Text>
+        </View>
+        <View style={styles.verdictStat}>
+          <Text style={[styles.verdictStatNumber, { color: "#c83232" }]}>
+            {verdict.failed}
+          </Text>
+          <Text style={styles.verdictStatLabel}>No cumplen</Text>
+        </View>
+        <View style={styles.verdictStat}>
+          <Text style={[styles.verdictStatNumber, { color: "#64748b" }]}>
+            {verdict.unverified}
+          </Text>
+          <Text style={styles.verdictStatLabel}>Sin verificar</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function ShareCard() {
+  const [copied, setCopied] = useState(false);
+
+  if (!SITE_URL) {
+    return null;
+  }
+
+  async function shareLink() {
+    try {
+      if (Platform.OS === "web") {
+        const webNavigator = navigator as Navigator & {
+          share?: (data: { title?: string; url: string }) => Promise<void>;
+        };
+        if (webNavigator.share) {
+          await webNavigator.share({
+            title: "Analizador de equipo",
+            url: SITE_URL,
+          });
+          return;
+        }
+        await navigator.clipboard.writeText(SITE_URL);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+        return;
+      }
+      await Share.share({ message: SITE_URL });
+    } catch {
+      // El usuario canceló o el navegador no permitió compartir.
+    }
+  }
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.sectionTitle}>Comparte la app</Text>
+      <Text style={styles.helper}>
+        Escanea el código con la cámara del teléfono o envía el enlace a un amigo.
+      </Text>
+      <View style={styles.qrBox}>
+        <QRCode value={SITE_URL} size={170} />
+      </View>
+      <Text selectable style={styles.shareUrl}>
+        {SITE_URL}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={shareLink}
+        style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
+      >
+        <Text style={styles.buttonText}>
+          {copied ? "¡Enlace copiado!" : "Compartir enlace"}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function TabBar({
+  tab,
+  onChange,
+}: {
+  tab: "analizar" | "cuenta";
+  onChange: (tab: "analizar" | "cuenta") => void;
+}) {
+  const items: { id: "analizar" | "cuenta"; label: string }[] = [
+    { id: "analizar", label: "Analizar" },
+    { id: "cuenta", label: "Cuenta" },
+  ];
+  return (
+    <View accessibilityRole="tablist" style={styles.tabBar}>
+      {items.map((item) => (
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: tab === item.id }}
+          key={item.id}
+          onPress={() => onChange(item.id)}
+          style={[styles.tab, tab === item.id && styles.tabActive]}
+        >
+          <Text style={[styles.tabText, tab === item.id && styles.tabTextActive]}>
+            {item.label}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export default function App() {
   const platform =
     Platform.OS === "ios"
@@ -252,6 +410,9 @@ export default function App() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   const [webPlatform, setWebPlatform] = useState<"android" | "ios">("android");
+  const [tab, setTab] = useState<"analizar" | "cuenta">("analizar");
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [requests, setRequests] = useState<GameRequest[]>([]);
   const [adminMessage, setAdminMessage] = useState("");
@@ -1022,6 +1183,10 @@ export default function App() {
   }
 
   const ramComparison = comparisons.find((item) => item.name === "Memoria RAM");
+  const verdict = analysis ? getVerdict(analysis.comparisons) : null;
+  const filteredCatalog = catalog.filter((game) =>
+    game.game_name.toLowerCase().includes(catalogQuery.trim().toLowerCase()),
+  );
 
   if (session && (mfaCheckLoading || mfaRequired)) {
     return (
@@ -1090,16 +1255,37 @@ export default function App() {
     <View style={styles.screen}>
       <StatusBar style="dark" />
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.title}>Analizador de equipo</Text>
-        <Text style={styles.subtitle}>
-          Compara tu teléfono con los requisitos recomendados, sin descargar el juego.
-        </Text>
+        <View style={styles.header}>
+          <Text style={styles.title}>Analizador de equipo</Text>
+          <Text style={styles.subtitle}>
+            Descubre si tu teléfono puede correr un juego antes de descargarlo.
+          </Text>
+        </View>
+        <TabBar tab={tab} onChange={setTab} />
+
+        {tab === "analizar" ? (
+          <>
+            {verdict && analysis ? (
+              <VerdictCard gameName={analysis.gameName} verdict={verdict} />
+            ) : (
+              <View style={styles.placeholderCard}>
+                <Text style={styles.placeholderTitle}>
+                  ¿Puede tu equipo correr el juego?
+                </Text>
+                <Text style={styles.helper}>
+                  Elige un juego de la lista y te damos la respuesta al instante,
+                  sin descargar nada.
+                </Text>
+              </View>
+            )}
+            {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
 
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Catálogo de juegos</Text>
+          <Text style={styles.sectionTitle}>Elige un juego</Text>
           <Text style={styles.helper}>
             Consulta requisitos revisados para{" "}
             {platform === "ios"
@@ -1134,6 +1320,18 @@ export default function App() {
             </View>
           )}
 
+          {supabaseConfigured && catalog.length > 0 ? (
+            <TextInput
+              accessibilityLabel="Buscar juego"
+              autoCapitalize="none"
+              onChangeText={setCatalogQuery}
+              placeholder="Buscar juego..."
+              placeholderTextColor="#78869a"
+              style={styles.input}
+              value={catalogQuery}
+            />
+          ) : null}
+
           {!supabaseConfigured ? (
             <Text style={styles.helper}>
               El catálogo en línea estará disponible después de configurar Supabase.
@@ -1145,12 +1343,20 @@ export default function App() {
           ) : catalog.length === 0 ? (
             <Text style={styles.helper}>Aún no hay juegos publicados para esta plataforma.</Text>
           ) : (
-            catalog.map((game) => (
+            filteredCatalog.length === 0 ? (
+              <Text style={styles.helper}>Ningún juego coincide con tu búsqueda.</Text>
+            ) : filteredCatalog.map((game) => (
               <Pressable
                 accessibilityRole="button"
                 key={game.id}
-                onPress={() => selectCatalogGame(game)}
-                style={styles.catalogItem}
+                onPress={() => {
+                  selectCatalogGame(game);
+                  scrollRef.current?.scrollTo({ y: 0, animated: true });
+                }}
+                style={[
+                  styles.catalogItem,
+                  analysis?.gameName === game.game_name && styles.catalogItemSelected,
+                ]}
               >
                 <Text style={styles.catalogName}>{game.game_name}</Text>
                 <Text style={styles.helper}>
@@ -1172,7 +1378,11 @@ export default function App() {
             ))
           )}
         </View>
+          </>
+        ) : null}
 
+        {tab === "cuenta" ? (
+          <>
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Cuenta y solicitudes</Text>
           {!supabaseConfigured ? (
@@ -1420,36 +1630,6 @@ export default function App() {
           ) : null}
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Analizador de equipo</Text>
-
-          <Text style={styles.helper}>
-            Selecciona un videojuego del catálogo para comparar automáticamente
-            sus requisitos con las características de tu dispositivo.
-          </Text>
-
-          {!analysis ? (
-            <Text style={styles.helper}>
-              Todavía no has seleccionado ningún videojuego.
-            </Text>
-          ) : (
-            <>
-              <Text style={styles.selectedGame}>
-                Juego seleccionado: {analysis.gameName}
-              </Text>
-
-              <Text style={styles.helper}>
-                El análisis se realizó utilizando los componentes detectados
-                de tu dispositivo.
-              </Text>
-            </>
-          )}
-
-          {errorMessage ? (
-            <Text style={styles.error}>{errorMessage}</Text>
-          ) : null}
-        </View>
-
         {session && !isAdmin ? (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Solicitar un videojuego</Text>
@@ -1522,10 +1702,14 @@ export default function App() {
             ) : null}
           </View>
         ) : null}
+          </>
+        ) : null}
 
+        {tab === "analizar" ? (
+          <>
         {analysis ? (
           <View style={styles.resultCard}>
-            <Text style={styles.sectionTitle}>Comparación: {analysis.gameName}</Text>
+            <Text style={styles.sectionTitle}>Detalle por requisito</Text>
             <View style={styles.comparisonHeader}>
               <Text style={styles.headerColumn}>Recomendado</Text>
               <Text style={styles.headerColumn}>Tu equipo</Text>
@@ -1575,6 +1759,9 @@ export default function App() {
           <DeviceRow label="GPU" value={device.graphicsName ?? "Consultando..."} />
           <DeviceRow label="Arquitecturas" value={detectedAbi} />
         </View>
+            <ShareCard />
+          </>
+        ) : null}
 
         <Text style={styles.disclaimer}>
           Los requisitos del catálogo dependen de la fuente declarada y pueden cambiar.
@@ -1597,15 +1784,19 @@ const styles = StyleSheet.create({
     backgroundColor: "#f3f6fb",
   },
   content: {
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
     paddingHorizontal: 20,
-    paddingTop: Platform.OS === "android" ? 48 : 64,
+    paddingTop: Platform.OS === "android" ? 48 : Platform.OS === "web" ? 28 : 64,
     paddingBottom: 40,
     gap: 14,
   },
   title: {
     color: "#15233b",
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: "800",
+    letterSpacing: -0.5,
   },
   subtitle: {
     color: "#52627a",
@@ -1615,8 +1806,10 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: "#ffffff",
-    borderRadius: 18,
-    padding: 16,
+    borderColor: "#e6ecf5",
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: 18,
     gap: 11,
     shadowColor: "#15233b",
     shadowOpacity: 0.06,
@@ -1845,4 +2038,85 @@ const styles = StyleSheet.create({
     height: 1,
     opacity: 0,
   },
+  header: { gap: 6, marginBottom: 2 },
+  tabBar: {
+    flexDirection: "row",
+    backgroundColor: "#e3e9f4",
+    borderRadius: 14,
+    padding: 4,
+    gap: 4,
+  },
+  tab: { flex: 1, alignItems: "center", borderRadius: 11, paddingVertical: 11 },
+  tabActive: {
+    backgroundColor: "#ffffff",
+    shadowColor: "#15233b",
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  tabText: { color: "#52627a", fontSize: 15, fontWeight: "600" },
+  tabTextActive: { color: "#15233b", fontWeight: "800" },
+  placeholderCard: {
+    backgroundColor: "#e9f1ff",
+    borderRadius: 20,
+    padding: 22,
+    gap: 8,
+  },
+  placeholderTitle: { color: "#15233b", fontSize: 22, fontWeight: "800" },
+  verdictCard: {
+    alignItems: "center",
+    borderWidth: 2,
+    borderRadius: 24,
+    padding: 24,
+    gap: 10,
+  },
+  verdictGame: {
+    color: "#40516b",
+    fontSize: 15,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  verdictBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  verdictIcon: { color: "#ffffff", fontSize: 40, fontWeight: "800" },
+  verdictTitle: { fontSize: 24, fontWeight: "800", textAlign: "center" },
+  verdictMessage: {
+    color: "#40516b",
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: "center",
+  },
+  verdictStats: {
+    flexDirection: "row",
+    alignSelf: "stretch",
+    justifyContent: "space-around",
+    marginTop: 6,
+    paddingTop: 14,
+    borderTopColor: "rgba(21,35,59,0.12)",
+    borderTopWidth: 1,
+  },
+  verdictStat: { alignItems: "center", gap: 2 },
+  verdictStatNumber: { fontSize: 24, fontWeight: "800" },
+  verdictStatLabel: { color: "#52627a", fontSize: 12, fontWeight: "600" },
+  catalogItemSelected: {
+    backgroundColor: "#edf2ff",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingBottom: 8,
+  },
+  qrBox: {
+    alignSelf: "center",
+    backgroundColor: "#ffffff",
+    borderColor: "#e6ecf5",
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+  },
+  shareUrl: { color: "#315ee8", fontSize: 13, textAlign: "center" },
 });
