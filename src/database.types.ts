@@ -13,6 +13,7 @@ export type Database = {
           graphics_requirement: string | null;
           source_url: string | null;
           created_at: string;
+          minimum_ram_gb: number | null;
         };
         Insert: {
           id?: string;
@@ -25,6 +26,7 @@ export type Database = {
           graphics_requirement?: string | null;
           source_url?: string | null;
           created_at?: string;
+          minimum_ram_gb?: number | null;
         };
         Update: {
           id?: string;
@@ -37,6 +39,7 @@ export type Database = {
           graphics_requirement?: string | null;
           source_url?: string | null;
           created_at?: string;
+          minimum_ram_gb?: number | null;
         };
         Relationships: [];
       };

@@ -992,6 +992,7 @@ export default function App() {
     const requirements = {
       gameName: game.game_name,
       minimumOsVersion: game.minimum_os_version ?? undefined,
+      minimumRamGb: game.minimum_ram_gb ?? undefined,
       recommendedRamGb: game.recommended_ram_gb ?? undefined,
       minimumOpenGlesVersion: game.minimum_opengles_version ?? undefined,
       processorRequirement: game.processor_requirement ?? undefined,
@@ -1184,7 +1185,9 @@ export default function App() {
     }
   }
 
-  const ramComparison = comparisons.find((item) => item.name === "Memoria RAM");
+  const ramComparison = comparisons.find(
+    (item) => item.name === "RAM recomendada",
+  );
   const verdict = analysis ? getVerdict(analysis.comparisons) : null;
   const filteredCatalog = catalog.filter((game) =>
     game.game_name.toLowerCase().includes(catalogQuery.trim().toLowerCase()),

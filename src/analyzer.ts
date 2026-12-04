@@ -7,6 +7,7 @@ export type RequirementStatus =
 export interface GameRequirements {
   gameName: string;
   minimumOsVersion?: string;
+  minimumRamGb?: number;
   recommendedRamGb?: number;
   minimumOpenGlesVersion?: string;
   processorRequirement?: string;
@@ -147,8 +148,30 @@ export function compareRequirements(
     });
   }
 
-  // Memoria RAM
+  // Comparar memoria RAM mínima
   const actualRam = device.totalRamGb;
+  if (requirements.minimumRamGb !== undefined) {
+    specified.push({
+      name: "RAM mínima",
+      recommended: formatRam(requirements.minimumRamGb),
+      device: actualRam != null ? formatRam(actualRam) : "No disponible",
+      status:
+        actualRam == null
+          ? "unknown"
+          : actualRam >= requirements.minimumRamGb
+            ? "meets"
+            : "does-not-meet",
+    });
+  } else {
+    unspecified.push({
+      name: "RAM mínima",
+      recommended: NOT_SPECIFIED,
+      device: actualRam != null ? formatRam(actualRam) : "No disponible",
+      status: "not-specified",
+    });
+  }
+
+  // Comparar memoria RAM recomendada
   if (requirements.recommendedRamGb !== undefined) {
     const percentageDifference =
       actualRam != null && requirements.recommendedRamGb > 0
@@ -158,7 +181,7 @@ export function compareRequirements(
         : undefined;
 
     specified.push({
-      name: "Memoria RAM",
+      name: "RAM recomendada",
       recommended: formatRam(requirements.recommendedRamGb),
       device: actualRam != null ? formatRam(actualRam) : "No disponible",
       status:
@@ -174,7 +197,7 @@ export function compareRequirements(
     });
   } else {
     unspecified.push({
-      name: "Memoria RAM",
+      name: "RAM recomendada",
       recommended: NOT_SPECIFIED,
       device: actualRam != null ? formatRam(actualRam) : "No disponible",
       status: "not-specified",
@@ -261,7 +284,7 @@ export interface Verdict {
 // no cuentan como datos faltantes.
 const SOFT_ROWS = new Set(["Procesador", "Gráficos"]);
 // Requisitos "recomendados": si no se alcanzan, el juego podría correr con limitaciones.
-const RECOMMENDED_ROWS = new Set(["Memoria RAM", "Gráficos"]);
+const RECOMMENDED_ROWS = new Set(["RAM recomendada", "Gráficos"]);
 
 /**
  * Resume las comparaciones en un veredicto simple.
