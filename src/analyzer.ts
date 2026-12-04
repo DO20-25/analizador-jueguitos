@@ -1,4 +1,8 @@
-export type RequirementStatus = "meets" | "does-not-meet" | "unknown";
+export type RequirementStatus =
+  | "meets"
+  | "does-not-meet"
+  | "unknown"
+  | "not-specified";
 
 export interface GameRequirements {
   gameName: string;
@@ -62,38 +66,105 @@ export function compareVersions(
   return "meets";
 }
 
+const NOT_SPECIFIED = "El juego no lo indica";
+
+interface ParsedGpu {
+  family: "adreno" | "mali" | "xclipse";
+  series: number;
+  model: number;
+}
+
+function parseGpus(text: string): ParsedGpu[] {
+  const lower = text.toLowerCase();
+  const found: ParsedGpu[] = [];
+
+  for (const match of lower.matchAll(/adreno\D{0,8}(\d{3,4})/g)) {
+    found.push({ family: "adreno", series: 0, model: Number(match[1]) });
+  }
+  for (const match of lower.matchAll(/mali[-\s]*([tg])?[-\s]*(\d{2,4})/g)) {
+    const series = match[1] === "g" ? 2 : match[1] === "t" ? 1 : 0;
+    found.push({ family: "mali", series, model: Number(match[2]) });
+  }
+  for (const match of lower.matchAll(/xclipse\s*(\d{3})/g)) {
+    found.push({ family: "xclipse", series: 0, model: Number(match[1]) });
+  }
+
+  return found;
+}
+
+const gpuRank = (gpu: ParsedGpu) => gpu.series * 10000 + gpu.model;
+
+/**
+ * Compara la GPU del equipo con el requisito solo cuando ambas son de la misma
+ * familia (Adreno con Adreno, Mali con Mali...). Es una estimación por número de
+ * modelo; si no se puede comparar con seguridad devuelve "unknown".
+ */
+export function compareGpu(
+  deviceGpu: string | null | undefined,
+  requirement: string,
+): RequirementStatus {
+  if (!deviceGpu) {
+    return "unknown";
+  }
+
+  const device = parseGpus(deviceGpu)[0];
+  if (!device) {
+    return "unknown";
+  }
+
+  const options = parseGpus(requirement).filter(
+    (option) => option.family === device.family,
+  );
+  if (options.length === 0) {
+    return "unknown";
+  }
+
+  const lowest = options.reduce((a, b) => (gpuRank(a) <= gpuRank(b) ? a : b));
+  return gpuRank(device) >= gpuRank(lowest) ? "meets" : "does-not-meet";
+}
+
 export function compareRequirements(
   requirements: GameRequirements,
   device: DeviceCapabilities,
 ): RequirementComparison[] {
-  const comparisons: RequirementComparison[] = [];
+  const specified: RequirementComparison[] = [];
+  const unspecified: RequirementComparison[] = [];
 
+  // Sistema operativo
   if (requirements.minimumOsVersion) {
-    comparisons.push({
+    specified.push({
       name: device.osName,
       recommended: requirements.minimumOsVersion,
       device: device.osVersion,
       status: compareVersions(device.osVersion, requirements.minimumOsVersion),
     });
+  } else {
+    unspecified.push({
+      name: device.osName,
+      recommended: NOT_SPECIFIED,
+      device: device.osVersion,
+      status: "not-specified",
+    });
   }
 
+  // Memoria RAM
+  const actualRam = device.totalRamGb;
   if (requirements.recommendedRamGb !== undefined) {
-    const actual = device.totalRamGb;
     const percentageDifference =
-      actual != null && requirements.recommendedRamGb > 0
-        ? ((actual - requirements.recommendedRamGb) /
+      actualRam != null && requirements.recommendedRamGb > 0
+        ? ((actualRam - requirements.recommendedRamGb) /
             requirements.recommendedRamGb) *
           100
         : undefined;
 
-    comparisons.push({
+    specified.push({
       name: "Memoria RAM",
       recommended: formatRam(requirements.recommendedRamGb),
-      device: actual != null ? formatRam(actual) : "No disponible",
+      device: actualRam != null ? formatRam(actualRam) : "No disponible",
       status:
-        actual == null
+        actualRam == null
           ? "unknown"
-          : actual >= requirements.recommendedRamGb
+          : actualRam >= requirements.recommendedRamGb
             ? "meets"
             : "does-not-meet",
       percentageDifference:
@@ -101,40 +172,74 @@ export function compareRequirements(
           ? percentageDifference
           : undefined,
     });
-  }
-
-  if (requirements.minimumOpenGlesVersion) {
-    const actual = device.openGlesVersion;
-    comparisons.push({
-      name: "OpenGL ES",
-      recommended: requirements.minimumOpenGlesVersion,
-      device: actual ?? "No disponible",
-      status:
-        actual != null
-          ? compareVersions(actual, requirements.minimumOpenGlesVersion)
-          : "unknown",
+  } else {
+    unspecified.push({
+      name: "Memoria RAM",
+      recommended: NOT_SPECIFIED,
+      device: actualRam != null ? formatRam(actualRam) : "No disponible",
+      status: "not-specified",
     });
   }
 
-  if (requirements.processorRequirement?.trim()) {
-    comparisons.push({
+  // OpenGL ES
+  const actualGles = device.openGlesVersion;
+  if (requirements.minimumOpenGlesVersion) {
+    specified.push({
+      name: "OpenGL ES",
+      recommended: requirements.minimumOpenGlesVersion,
+      device: actualGles ?? "No disponible",
+      status:
+        actualGles != null
+          ? compareVersions(actualGles, requirements.minimumOpenGlesVersion)
+          : "unknown",
+    });
+  } else {
+    unspecified.push({
+      name: "OpenGL ES",
+      recommended: NOT_SPECIFIED,
+      device: actualGles ?? "No disponible",
+      status: "not-specified",
+    });
+  }
+
+  // Procesador (no se puede verificar por nombre)
+  const processor = requirements.processorRequirement?.trim();
+  if (processor) {
+    specified.push({
       name: "Procesador",
-      recommended: requirements.processorRequirement.trim(),
+      recommended: processor,
       device: device.processorName,
       status: "unknown",
     });
-  }
-
-  if (requirements.graphicsRequirement?.trim()) {
-    comparisons.push({
-      name: "Gráficos",
-      recommended: requirements.graphicsRequirement.trim(),
-      device: device.graphicsName ?? "No disponible",
-      status: "unknown",
+  } else {
+    unspecified.push({
+      name: "Procesador",
+      recommended: NOT_SPECIFIED,
+      device: device.processorName,
+      status: "not-specified",
     });
   }
 
-  return comparisons;
+  // Gráficos (se compara solo dentro de la misma familia de GPU)
+  const graphics = requirements.graphicsRequirement?.trim();
+  if (graphics) {
+    specified.push({
+      name: "Gráficos",
+      recommended: graphics,
+      device: device.graphicsName ?? "No disponible",
+      status: compareGpu(device.graphicsName, graphics),
+    });
+  } else {
+    unspecified.push({
+      name: "Gráficos",
+      recommended: NOT_SPECIFIED,
+      device: device.graphicsName ?? "No disponible",
+      status: "not-specified",
+    });
+  }
+
+  // Primero lo que el juego pide, después lo que no indica.
+  return [...specified, ...unspecified];
 }
 
 export function formatRam(gigabytes: number): string {
@@ -152,21 +257,28 @@ export interface Verdict {
   unverified: number;
 }
 
+// Filas que no se pueden verificar con certeza por nombre: si quedan en "unknown"
+// no cuentan como datos faltantes.
 const SOFT_ROWS = new Set(["Procesador", "Gráficos"]);
+// Requisitos "recomendados": si no se alcanzan, el juego podría correr con limitaciones.
+const RECOMMENDED_ROWS = new Set(["Memoria RAM", "Gráficos"]);
 
 /**
  * Resume las comparaciones en un veredicto simple.
- * - Sistema y OpenGL ES son requisitos mínimos: si fallan, el juego no es compatible.
- * - La RAM es "recomendada": si no se alcanza, el juego podría correr con limitaciones.
- * - Procesador y gráficos no se pueden verificar por nombre, así que nunca bajan el veredicto.
+ * - Las filas "not-specified" (el juego no pide eso) se ignoran.
+ * - Sistema y OpenGL ES son mínimos: si fallan, el juego no es compatible.
+ * - RAM y gráficos son recomendados: si no se alcanzan, podría correr con limitaciones.
+ * - Procesador sin verificar nunca baja el veredicto.
  */
 export function getVerdict(comparisons: RequirementComparison[]): Verdict {
-  const key = comparisons.filter((item) => !SOFT_ROWS.has(item.name));
-  const passed = key.filter((item) => item.status === "meets").length;
-  const failedRows = key.filter((item) => item.status === "does-not-meet");
-  const unverified = key.filter((item) => item.status === "unknown").length;
-  const hardFailures = failedRows.filter((item) => item.name !== "Memoria RAM");
-  const ramFailed = failedRows.some((item) => item.name === "Memoria RAM");
+  const considered = comparisons.filter((item) => item.status !== "not-specified");
+  const passed = considered.filter((item) => item.status === "meets").length;
+  const failedRows = considered.filter((item) => item.status === "does-not-meet");
+  const unverified = considered.filter(
+    (item) => item.status === "unknown" && !SOFT_ROWS.has(item.name),
+  ).length;
+  const hardFailures = failedRows.filter((item) => !RECOMMENDED_ROWS.has(item.name));
+  const limitFailures = failedRows.filter((item) => RECOMMENDED_ROWS.has(item.name));
 
   const base = { passed, failed: failedRows.length, unverified };
 
@@ -180,13 +292,13 @@ export function getVerdict(comparisons: RequirementComparison[]): Verdict {
     };
   }
 
-  if (ramFailed) {
+  if (limitFailures.length > 0) {
+    const names = limitFailures.map((item) => item.name).join(" y ");
     return {
       ...base,
       level: "maybe",
       title: "Podría correr con limitaciones",
-      message:
-        "Tu memoria RAM está por debajo de la recomendada. Puede funcionar con ajustes gráficos bajos o tener tirones.",
+      message: `No alcanzas lo recomendado en: ${names}. Puede funcionar con ajustes gráficos bajos o tener tirones.`,
     };
   }
 

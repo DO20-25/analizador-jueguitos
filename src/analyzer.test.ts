@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  compareGpu,
   compareRequirements,
   compareVersions,
   getVerdict,
@@ -98,4 +99,57 @@ test("verdict: processor and GPU never lower the verdict", () => {
 test("verdict: nothing comparable gives unknown", () => {
   const v = getVerdict([{ ...baseRow, name: "Memoria RAM", status: "unknown" }]);
   assert.equal(v.level, "unknown");
+});
+
+test("gpu: same family compares by model number", () => {
+  assert.equal(compareGpu("Adreno (TM) 650", "Adreno 618 o superior"), "meets");
+  assert.equal(compareGpu("Adreno (TM) 506", "Adreno 618"), "does-not-meet");
+  assert.equal(compareGpu("Adreno (TM) 650", "Adreno 506 / Mali-G71"), "meets");
+});
+
+test("gpu: Mali G series is newer than T series", () => {
+  assert.equal(compareGpu("Mali-T880", "Mali-G71"), "does-not-meet");
+  assert.equal(compareGpu("Mali-G78 MP14", "Mali-G71"), "meets");
+});
+
+test("gpu: different family or missing data stays unknown", () => {
+  assert.equal(compareGpu("Mali-G78 MP14", "Adreno 618"), "unknown");
+  assert.equal(compareGpu(null, "Adreno 618"), "unknown");
+  assert.equal(compareGpu("Apple GPU", "Adreno 618"), "unknown");
+});
+
+test("rows the game does not list are shown as not-specified after the listed ones", () => {
+  const comparisons = compareRequirements(
+    { gameName: "Demo", recommendedRamGb: 4 },
+    {
+      osName: "Android",
+      osVersion: "14",
+      totalRamGb: 6,
+      openGlesVersion: "3.2",
+      modelName: "Demo phone",
+      processorName: "Chipset",
+      graphicsName: "Adreno (TM) 650",
+      supportedAbis: ["arm64-v8a"],
+    },
+  );
+
+  assert.equal(comparisons.length, 5);
+  assert.equal(comparisons[0]?.name, "Memoria RAM");
+  assert.ok(comparisons.slice(1).every((item) => item.status === "not-specified"));
+});
+
+test("verdict: graphics below requirement gives maybe", () => {
+  const v = getVerdict([
+    { ...baseRow, name: "Android", status: "meets" },
+    { ...baseRow, name: "Gráficos", status: "does-not-meet" },
+  ]);
+  assert.equal(v.level, "maybe");
+});
+
+test("verdict: rows the game does not list are ignored", () => {
+  const v = getVerdict([
+    { ...baseRow, name: "Android", status: "meets" },
+    { ...baseRow, name: "Memoria RAM", status: "not-specified" },
+  ]);
+  assert.equal(v.level, "yes");
 });

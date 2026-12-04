@@ -110,6 +110,8 @@ function statusLabel(status: RequirementStatus): string {
       return "✓ Cumple";
     case "does-not-meet":
       return "✗ No cumple";
+    case "not-specified":
+      return "— El juego no lo indica";
     default:
       return "— Sin datos comparables";
   }
@@ -1765,8 +1767,9 @@ export default function App() {
 
         <Text style={styles.disclaimer}>
           Los requisitos del catálogo dependen de la fuente declarada y pueden cambiar.
-          El modelo del procesador y los gráficos no certifican compatibilidad por sí
-          solos. El porcentaje compara únicamente la RAM y no predice el rendimiento.
+          El procesador no se puede verificar y los gráficos se comparan solo dentro
+          de la misma familia (por ejemplo Adreno con Adreno), como estimación.
+          El porcentaje compara únicamente la RAM y no predice el rendimiento.
         </Text>
         <GLView
           onContextCreate={onGlContextCreate}
